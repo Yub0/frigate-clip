@@ -1,0 +1,79 @@
+{{- include "frigate-clip.validate" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frigate-clip-config
+  labels:
+    {{- include "frigate-clip.labels" . | nindent 4 }}
+data:
+  config.toml: |
+    [server]
+    setup_code = {{ .Values.config.server.setupCode | toJson }}
+    state_dir = {{ .Values.config.server.stateDir | toJson }}
+    bind = {{ .Values.config.server.bind | toJson }}
+    base_port = {{ int .Values.config.server.basePort }}
+    health_port = {{ int .Values.config.server.healthPort }}
+    hwaccel = {{ .Values.config.server.hwaccel | toJson }}
+    prebuffer_secs = {{ int .Values.config.server.prebufferSecs }}
+    motion_hold_secs = {{ int .Values.config.server.motionHoldSecs }}
+    max_resolution = {{ .Values.config.server.maxResolution | toJson }}
+    max_live_sessions = {{ int .Values.config.server.maxLiveSessions }}
+    info_wait_secs = {{ int .Values.config.server.infoWaitSecs }}
+    hsv3 = {{ .Values.config.server.hsv3 }}
+    legacy = {{ .Values.config.server.legacy | toJson }}
+{{- if .Values.config.frigate.enabled }}
+    [frigate]
+    url = {{ .Values.config.frigate.url | toJson }}
+    mqtt_url = {{ .Values.config.frigate.mqttUrl | toJson }}
+    mqtt_prefix = {{ .Values.config.frigate.mqttPrefix | toJson }}
+    cameras = {{ .Values.config.frigate.cameras | toJson }}
+    labels = {{ .Values.config.frigate.labels | toJson }}
+    zones = {{ .Values.config.frigate.zones | toJson }}
+    min_score = {{ include "frigate-clip.tomlFloat" .Values.config.frigate.minScore }}
+    stream_main_template = {{ .Values.config.frigate.streamMainTemplate | toJson }}
+    stream_sub_template = {{ .Values.config.frigate.streamSubTemplate | toJson }}
+    max_clip_secs = {{ int .Values.config.frigate.maxClipSecs }}
+{{- range $key := keys .Values.config.frigate.overrides | sortAlpha }}
+{{- $ov := index $.Values.config.frigate.overrides $key }}
+    [frigate.overrides.{{ $key | toJson }}]
+{{- if hasKey $ov "name" }}
+    name = {{ index $ov "name" | toJson }}
+{{- end }}
+{{- if hasKey $ov "main" }}
+    main = {{ index $ov "main" | toJson }}
+{{- end }}
+{{- if hasKey $ov "sub" }}
+    sub = {{ index $ov "sub" | toJson }}
+{{- end }}
+{{- if hasKey $ov "snapshot" }}
+    snapshot = {{ index $ov "snapshot" | toJson }}
+{{- end }}
+{{- if hasKey $ov "enabled" }}
+    enabled = {{ index $ov "enabled" }}
+{{- end }}
+{{- if hasKey $ov "recording" }}
+    recording = {{ index $ov "recording" }}
+{{- end }}
+{{- if hasKey $ov "labels" }}
+    labels = {{ index $ov "labels" | toJson }}
+{{- end }}
+{{- if hasKey $ov "zones" }}
+    zones = {{ index $ov "zones" | toJson }}
+{{- end }}
+{{- if hasKey $ov "minScore" }}
+    min_score = {{ include "frigate-clip.tomlFloat" (index $ov "minScore") }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range .Values.config.cameras }}
+    [[camera]]
+    name = {{ .name | toJson }}
+    main = {{ .main | toJson }}
+    sub = {{ .sub | toJson }}
+{{- if hasKey . "motion" }}
+    motion = {{ .motion | toJson }}
+{{- end }}
+{{- if hasKey . "snapshot" }}
+    snapshot = {{ .snapshot | toJson }}
+{{- end }}
+{{- end }}

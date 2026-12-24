@@ -43,7 +43,7 @@ struct Inner {
 }
 
 fn fps_from_duration((num, den): (u32, u32)) -> Option<f32> {
-    (num > 0 && den > 0).then(|| den as f32 / num as f32)
+    (num > 0 && den > 0).then_some(den as f32 / num as f32)
 }
 
 fn store_connected(inner: &Inner, connected: bool) {
@@ -1216,7 +1216,7 @@ mod tests {
         assert!(stream.info().is_none());
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn run_closes_receivers_clears_ring_and_retries() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1227,15 +1227,14 @@ mod tests {
             handle_rtsp(stream, Mode::Full { audio: false }, vec![close_rx].into()).await;
         });
         let s = Stream::spawn(format!("rtsp://127.0.0.1:{port}/stream"), 5);
-        let mut info = None;
-        for _ in 0..200 {
-            if let Some(i) = s.info() {
-                info = Some(i);
-                break;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while s.info().is_none() || !s.is_connected() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        let info = info.expect("info populated while connected");
+        })
+        .await
+        .expect("info populated while connected");
+        let info = s.info().expect("info populated while connected");
         assert_eq!((info.width, info.height), (640, 360));
         assert!(!info.has_audio_alaw);
         assert!(s.is_connected());
@@ -1245,18 +1244,22 @@ mod tests {
 
         let mut cw = s.connected_watch();
         close_tx.send(()).unwrap();
-        for _ in 0..200 {
-            if !s.is_connected() {
-                break;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while s.is_connected() || s.latest_keyframe().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        })
+        .await
+        .expect("disconnected and ring cleared");
         assert!(!s.is_connected());
-        cw.wait_for(|v| !*v).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), cw.wait_for(|v| !*v))
+            .await
+            .expect("connected watch flipped")
+            .unwrap();
         assert!(s.latest_keyframe().is_none());
         assert_eq!(s.info(), Some(info));
 
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!s.is_connected());
         server.abort();
     }

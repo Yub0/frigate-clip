@@ -1,0 +1,19 @@
+FrigateClip {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+This chart does not create the Namespace or the Secret.
+
+1. Create Secret {{ .Values.secrets.existingSecret }} with any of the optional keys:
+   FRIGATE_API_TOKEN, FRIGATE_API_USERNAME, FRIGATE_API_PASSWORD,
+   FRIGATE_MQTT_USERNAME, FRIGATE_MQTT_PASSWORD.
+
+2. Pair cameras in Apple Home with setup code {{ .Values.config.server.setupCode }}.
+   The pod uses hostNetwork, so it must run on a node on the same LAN as the Apple home hub.
+   HAP ports start at {{ int .Values.config.server.basePort }} ({{ int .Values.ports.hapSlots }} slots),
+   legacy ports start at {{ add (int .Values.config.server.basePort) 100 }} ({{ int .Values.ports.legacySlots }} slots),
+   health and metrics are on port {{ int .Values.config.server.healthPort }}.
+
+3. Config changes apply only after a restart:
+   kubectl rollout restart deployment/frigate-clip -n {{ .Release.Namespace }}
+
+4. Pairings and keys live in the state volume at {{ .Values.config.server.stateDir }}.
+   Deleting the PersistentVolumeClaim loses every pairing.

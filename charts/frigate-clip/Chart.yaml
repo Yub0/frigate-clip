@@ -1,0 +1,12 @@
+apiVersion: v2
+name: frigate-clip
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+kubeVersion: ">=1.25.0-0"
+description: HomeKit Secure Video bridge for Frigate
+home: https://github.com/Yub0/frigate-clip
+sources:
+  - https://github.com/Yub0/frigate-clip
+annotations:
+  artifacthub.io/license: GPL-3.0-only

@@ -16,12 +16,14 @@ cargo test --locked --test e2e_binary
 cargo test --locked --release
 bash scripts/adapter-boundary.sh
 bash scripts/coverage-gate.sh
-kubectl kustomize deploy/k8s/base >/dev/null
-kubectl kustomize deploy/k8s/overlays/frigate >/dev/null
+bash scripts/validate-chart.sh
 ```
 
 The coverage gate enforces 100% line coverage on the critical files and at least 97.5% workspace
 coverage, excluding only the ignored real-camera harness `src/camera/rtp_session/live_repro.rs`.
+The chart validation gate (`Chart validation` CI job) runs `helm lint`, renders the chart with
+`helm template`, validates values against `values.schema.json`, and requires `Chart.yaml` `version`
+and `appVersion` to match `Cargo.toml`.
 
 ## 2. Real ffmpeg smoke tests
 
@@ -88,13 +90,52 @@ builder for published images.
 
 ## 5. Publishing a release
 
-1. Ensure CI is green on `main`.
-2. Tag a release commit (`vX.Y.Z` for a stable release, or `vX.Y.Z-rc.1` for a pre-release).
-3. `.github/workflows/release.yml` builds amd64 and arm64 images, pushes
-   `ghcr.io/<owner>/frigate-clip` with the version tag (and `latest` for stable tags), and attaches
-   OCI labels including the GPL-3.0-only license.
-4. Verify the published image architecture and `--help`, then smoke-test `/healthz`, `/readyz`,
+1. Ensure CI is green on `main`, including the `Chart validation` required check.
+2. Bump `Cargo.toml`, `Cargo.lock`, and `charts/frigate-clip/Chart.yaml` (`version` and `appVersion`)
+   to the same version, commit on `main`, and wait for CI.
+3. Tag the release commit (`vX.Y.Z` for a stable release, or `vX.Y.Z-rc.1` for a pre-release) and
+   push the tag. To retry an existing tag, run `workflow_dispatch` with that tag.
+4. `.github/workflows/release.yml` validates the tag and version files, builds amd64 and arm64
+   images, pushes `ghcr.io/<owner>/frigate-clip` with the version tag (and `latest` for stable tags)
+   with OCI labels including GPL-3.0-only, then packages `charts/frigate-clip` and pushes
+   `oci://ghcr.io/<lowercase-owner>/charts` with the same version tag (never `latest`). The chart job
+   refuses to push if that chart version already exists.
+5. Verify the published image architecture and `--help`, then smoke-test `/healthz`, `/readyz`,
    `/statusz`, and `/metrics` on a test deployment before announcing the release.
-5. Rollback: pin the previous image tag/digest in your deployment configuration and confirm the pod
-   reports healthy readiness and status. Pairing state and the state volume are unchanged across
-   patch/minor releases.
+
+### Installing and upgrading from OCI
+
+```bash
+helm install frigate-clip oci://ghcr.io/<lowercase-owner>/charts/frigate-clip \
+  --version 0.2.0 -n frigate --create-namespace -f values.yaml
+helm upgrade frigate-clip oci://ghcr.io/<lowercase-owner>/charts/frigate-clip \
+  --version 0.2.1 -n frigate -f values.yaml
+```
+
+Rollback: pin the previous chart or image version:
+
+```bash
+helm history frigate-clip -n frigate
+helm rollback frigate-clip <revision> -n frigate
+```
+
+Or run `helm upgrade` with the previous `--version` and image tag/digest. Confirm the pod reports
+healthy readiness and status. Pairing state and the state volume are unchanged across patch/minor
+releases.
+
+### GHCR package visibility and linking
+
+GHCR packages default to private. In the package settings for both the `frigate-clip` image package
+and the `charts/frigate-clip` chart package, set visibility to public and link each package to the
+`frigate-clip` repository so public unauthenticated pulls work and workflow runs keep package
+permissions.
+
+### Partial-failure recovery
+
+- The workflow publishes the image before the chart. If the chart job fails after the image is
+  published, use **Re-run failed jobs** on the same workflow run; the image and tag stay published and
+  only the chart job re-runs.
+- Use `workflow_dispatch` with an existing tag only when its chart version was never published.
+- Never overwrite a published chart version: the workflow fails before pushing if the version
+  exists. To fix a bad chart release, bump the version, tag, and publish a new release. Deleting a
+  bad package version in GHCR is a manual cleanup action.

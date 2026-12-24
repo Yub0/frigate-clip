@@ -1,0 +1,173 @@
+{{- include "frigate-clip.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frigate-clip
+  labels:
+    {{- include "frigate-clip.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "frigate-clip.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "frigate-clip.selectorLabels" . | nindent 8 }}
+      {{- $annotations := deepCopy (default dict .Values.podAnnotations) }}
+      {{- $_ := set $annotations "checksum/config" (include "frigate-clip.configChecksum" .) }}
+      {{- if .Values.metrics.enabled }}
+      {{- $_ := set $annotations "prometheus.io/scrape" "true" }}
+      {{- $_ := set $annotations "prometheus.io/port" (toString (int .Values.config.server.healthPort)) }}
+      {{- $_ := set $annotations "prometheus.io/path" "/metrics" }}
+      {{- end }}
+      annotations:
+        {{- toYaml $annotations | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      hostNetwork: {{ .Values.hostNetwork }}
+      dnsPolicy: {{ if .Values.hostNetwork }}ClusterFirstWithHostNet{{ else }}ClusterFirst{{ end }}
+      terminationGracePeriodSeconds: {{ int .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- $podSecurityContext := deepCopy .Values.podSecurityContext }}
+        {{- if .Values.vaapi.enabled }}
+        {{- $_ := set $podSecurityContext "supplementalGroups" (list (int .Values.vaapi.renderGid)) }}
+        {{- end }}
+        {{- toYaml $podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: frigate-clip
+          image: {{ include "frigate-clip.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --config
+            - /etc/frigate-clip/config.toml
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            {{- range $name := keys .Values.env | sortAlpha }}
+            - name: {{ $name }}
+              value: {{ index $.Values.env $name | toJson }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            - name: FRIGATE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | quote }}
+                  key: FRIGATE_API_TOKEN
+                  optional: true
+            - name: FRIGATE_API_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | quote }}
+                  key: FRIGATE_API_USERNAME
+                  optional: true
+            - name: FRIGATE_API_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | quote }}
+                  key: FRIGATE_API_PASSWORD
+                  optional: true
+            - name: FRIGATE_MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | quote }}
+                  key: FRIGATE_MQTT_USERNAME
+                  optional: true
+            - name: FRIGATE_MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | quote }}
+                  key: FRIGATE_MQTT_PASSWORD
+                  optional: true
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: health
+              containerPort: {{ int .Values.config.server.healthPort }}
+              protocol: TCP
+            {{- range $i := until (int .Values.ports.hapSlots) }}
+            - name: hap-{{ $i }}
+              containerPort: {{ int (add (int $.Values.config.server.basePort) $i) }}
+              protocol: TCP
+            {{- end }}
+            {{- range $i := until (int .Values.ports.legacySlots) }}
+            - name: legacy-{{ $i }}
+              containerPort: {{ int (add (add (int $.Values.config.server.basePort) 100) $i) }}
+              protocol: TCP
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: health
+            periodSeconds: {{ int .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ int .Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: health
+            periodSeconds: {{ int .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ int .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: health
+            periodSeconds: {{ int .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ int .Values.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: {{ .Values.config.server.stateDir }}
+            - name: config
+              mountPath: /etc/frigate-clip/config.toml
+              subPath: config.toml
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.vaapi.enabled }}
+            - name: dri
+              mountPath: {{ .Values.vaapi.devicePath }}
+            {{- end }}
+      volumes:
+        - name: state
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default "frigate-clip-state" .Values.persistence.existingClaim | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: config
+          configMap:
+            name: frigate-clip-config
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.vaapi.enabled }}
+        - name: dri
+          hostPath:
+            path: {{ .Values.vaapi.devicePath }}
+            type: Directory
+        {{- end }}

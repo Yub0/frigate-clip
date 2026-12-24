@@ -1,0 +1,117 @@
+image:
+  repository: ghcr.io/yub0/frigate-clip
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicaCount: 1
+hostNetwork: true
+terminationGracePeriodSeconds: 30
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+config:
+  server:
+    setupCode: "031-45-154"
+    stateDir: "/var/lib/frigate-clip"
+    bind: "::"
+    basePort: 51830
+    healthPort: 8080
+    hwaccel: none
+    prebufferSecs: 8
+    motionHoldSecs: 10
+    maxResolution: 720p
+    maxLiveSessions: 2
+    infoWaitSecs: 15
+    hsv3: false
+    legacy: same
+  frigate:
+    enabled: true
+    url: "http://frigate.frigate.svc:5000"
+    mqttUrl: "mqtt://mosquitto.frigate.svc:1883"
+    mqttPrefix: "frigate"
+    cameras: []
+    labels: []
+    zones: []
+    minScore: 0.0
+    streamMainTemplate: "rtsp://{host}:8554/{camera}_main"
+    streamSubTemplate: "rtsp://{host}:8554/{camera}_sub"
+    maxClipSecs: 60
+    overrides: {}
+  cameras: []
+
+secrets:
+  existingSecret: frigate-clip-secrets
+
+env:
+  RUST_LOG: info
+extraEnv: []
+extraEnvFrom: []
+
+ports:
+  hapSlots: 20
+  legacySlots: 20
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  size: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClass: ""
+  keepOnUninstall: true
+
+probes:
+  startup:
+    path: /readyz
+    periodSeconds: 2
+    timeoutSeconds: 2
+    failureThreshold: 30
+  readiness:
+    path: /readyz
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 3
+  liveness:
+    path: /healthz
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+vaapi:
+  enabled: false
+  renderGid: null
+  devicePath: /dev/dri
+
+metrics:
+  enabled: false
+  service:
+    enabled: false
+    type: ClusterIP
