@@ -1,0 +1,8 @@
+nodeSelector:
+  kubernetes.io/hostname: REPLACE_WITH_LAN_NODE
+hostNetwork: true
+config:
+  frigate:
+    cameras:
+      - front
+      - driveway
