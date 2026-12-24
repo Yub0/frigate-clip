@@ -3,7 +3,7 @@ name: Release
 # Tag pushes are not gated by CI automatically: only tag a commit whose CI run is green.
 on:
   push:
-    tags: ["*"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -12,7 +12,7 @@ on:
         type: string
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -40,18 +40,50 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" = "workflow_dispatch" ]; then TAG="$INPUT_TAG"; else TAG="$REF_NAME"; fi
-          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*$'; then
+          # Strict SemVer with leading "v": no leading zeros, optional pre-release, no build metadata.
+          SEMVER='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
+          if ! printf '%s' "$TAG" | grep -Eq "$SEMVER"; then
             echo "::error::Invalid tag: $TAG"; exit 1
           fi
-          # Tag format: starts alphanumeric, then letters/digits/"_"/"."/"-"; optional leading "v".
-          # A "-" marks a pre-release.
           VERSION="${TAG#v}"
-          case "$TAG" in *-*) LATEST=false ;; *) LATEST=true ;; esac
+          case "$VERSION" in *-*) LATEST=false ;; *) LATEST=true ;; esac
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
             echo "latest=$LATEST"
           } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+      - name: Validate versions
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" <<'PY'
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          version = sys.argv[1]
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
+          cargo_version = cargo.get("package", {}).get("version")
+          if cargo_version != version:
+              raise SystemExit(f"Cargo.toml package.version {cargo_version!r} != tag version {version!r}")
+
+          chart = pathlib.Path("charts/frigate-clip/Chart.yaml").read_text()
+          version_match = re.search(r"^version:\s*[\"']?([^\"'\s]+)[\"']?\s*$", chart, re.MULTILINE)
+          app_version_match = re.search(r"^appVersion:\s*[\"']?([^\"'\s]+)[\"']?\s*$", chart, re.MULTILINE)
+          if not version_match or not app_version_match:
+              raise SystemExit("could not parse Chart.yaml version/appVersion")
+          if version_match.group(1) != version:
+              raise SystemExit(f"Chart.yaml version {version_match.group(1)!r} != tag version {version!r}")
+          if app_version_match.group(1) != version:
+              raise SystemExit(f"Chart.yaml appVersion {app_version_match.group(1)!r} != tag version {version!r}")
+          PY
 
   build:
     name: Build ${{ matrix.platform }}
@@ -154,3 +186,56 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  publish-chart:
+    name: Publish Helm chart
+    needs: [prepare, merge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: "4.3.3"
+
+      - name: Login to GHCR
+        env:
+          HELM_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$HELM_PASSWORD" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Guard, package, and push chart
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          CHART_REF="oci://ghcr.io/${OWNER_LOWER}/charts/frigate-clip"
+          if helm show chart "$CHART_REF" --version "$VERSION" >/dev/null 2>&1; then
+            echo "::error::Chart version $VERSION already published"; exit 1
+          fi
+          helm package charts/frigate-clip -d dist
+          helm push "dist/frigate-clip-${VERSION}.tgz" "oci://ghcr.io/${OWNER_LOWER}/charts"
+
+      - name: Smoke-test published chart
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          CHART_REF="oci://ghcr.io/${OWNER_LOWER}/charts/frigate-clip"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          helm show chart "$CHART_REF" --version "$VERSION"
+          helm pull "$CHART_REF" --version "$VERSION" --destination "$TMP"
+          helm template frigate-clip "$TMP/frigate-clip-${VERSION}.tgz" -n frigate > /tmp/rendered.yaml
+          grep -q "frigate-clip:${VERSION}" /tmp/rendered.yaml
+
+      - name: Logout from GHCR
+        if: always()
+        run: helm registry logout ghcr.io
