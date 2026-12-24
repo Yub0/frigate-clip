@@ -1,32 +1,133 @@
-#!/usr/bin/env bash
+#!/bin/bash
+#
+# Validate the frigate-clip Helm chart: lint, rendered output, TOML config,
+# metadata, and license files.
+
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+readonly CHART_DIR='charts/frigate-clip'
+readonly NEGATIVE_OUTPUT_NAME='negative.out'
+DIGEST="sha256:$(printf '%064d' 0)"
+readonly DIGEST
 
-CHART="charts/frigate-clip"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/inputs"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly ROOT_DIR
 
-render() {
-  local out="$1"
-  shift
-  helm template frigate-clip "$CHART" "$@" >"$out"
+work_dir=''
+
+#######################################
+# Print an error message with a timestamp to stderr.
+# Arguments:
+#   Error message.
+# Outputs:
+#   Writes the formatted message to stderr.
+#######################################
+err() {
+  echo "[$(date +'%Y-%m-%dT%H:%M:%S%z')]: $*" >&2
 }
 
-expect_fail() {
-  local desc="$1"
+#######################################
+# Remove the temporary work directory.
+# Globals:
+#   work_dir
+#######################################
+cleanup() {
+  if [[ -n "${work_dir}" ]]; then
+    rm -rf "${work_dir}"
+  fi
+}
+
+#######################################
+# Render the Helm chart to a file.
+# Arguments:
+#   Output file path, followed by `helm template` arguments.
+#######################################
+render() {
+  local output_file="$1"
   shift
-  if helm template frigate-clip "$CHART" "$@" >"$WORK/negative.out" 2>&1; then
-    echo "expected render failure: $desc" >&2
+  helm template frigate-clip "${CHART_DIR}" "$@" >"${output_file}"
+}
+
+#######################################
+# Assert that a chart render fails.
+# Arguments:
+#   Output file path, failure description, followed by `helm template`
+#   arguments.
+#######################################
+expect_fail() {
+  local output_file="$1"
+  local description="$2"
+  shift 2
+  if helm template frigate-clip "${CHART_DIR}" "$@" \
+    >"${output_file}" 2>&1; then
+    err "expected render failure: ${description}"
     exit 1
   fi
 }
 
-helm lint --strict "$CHART"
+#######################################
+# Assert that an extended regular expression matches a file.
+# Arguments:
+#   Extended regular expression, file path, and assertion description.
+#######################################
+expect_match() {
+  local pattern="$1"
+  local file="$2"
+  local description="$3"
+  if ! grep -Eq -- "${pattern}" "${file}"; then
+    err "missing ${description} in ${file}"
+    exit 1
+  fi
+}
 
-cat >"$WORK/inputs/values-manual.yaml" <<'EOF'
+#######################################
+# Assert that an extended regular expression does not match a file.
+# Arguments:
+#   Extended regular expression, file path, and assertion description.
+#######################################
+expect_no_match() {
+  local pattern="$1"
+  local file="$2"
+  local description="$3"
+  if grep -Eq -- "${pattern}" "${file}"; then
+    err "unexpected ${description} in ${file}"
+    exit 1
+  fi
+}
+
+#######################################
+# Assert that a rendered manifest has no Secret or Namespace resource.
+# Arguments:
+#   Rendered manifest path.
+#######################################
+expect_no_forbidden_kind() {
+  local file="$1"
+  if grep -Eq '^kind: (Secret|Namespace)$' "${file}"; then
+    err "forbidden kind Secret or Namespace rendered in ${file}"
+    exit 1
+  fi
+}
+
+#######################################
+# Run the chart validation suite.
+#######################################
+main() {
+  local file
+  local negative_output
+
+  if ! cd "${ROOT_DIR}"; then
+    err "unable to enter repository root: ${ROOT_DIR}"
+    exit 1
+  fi
+
+  work_dir="$(mktemp -d)"
+  trap cleanup EXIT
+  mkdir -p "${work_dir}/inputs"
+  negative_output="${work_dir}/${NEGATIVE_OUTPUT_NAME}"
+
+  helm lint --strict "${CHART_DIR}"
+
+  cat >"${work_dir}/inputs/values-manual.yaml" <<'EOF'
 config:
   frigate:
     enabled: false
@@ -38,7 +139,7 @@ config:
       snapshot: rtsp://porch/snapshot
 EOF
 
-cat >"$WORK/inputs/values-overrides.yaml" <<'EOF'
+  cat >"${work_dir}/inputs/values-overrides.yaml" <<'EOF'
 config:
   frigate:
     overrides:
@@ -54,59 +155,92 @@ config:
         minScore: 0.25
 EOF
 
-render "$WORK/default.yaml"
-render "$WORK/frigate.yaml" -f "$CHART/ci/values-frigate.yaml"
-render "$WORK/digest.yaml" --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
-render "$WORK/existing-claim.yaml" --set persistence.existingClaim=my-pvc
-render "$WORK/emptydir.yaml" --set persistence.enabled=false
-render "$WORK/manual.yaml" -f "$WORK/inputs/values-manual.yaml"
-render "$WORK/overrides.yaml" -f "$WORK/inputs/values-overrides.yaml"
-render "$WORK/vaapi.yaml" --set config.server.hwaccel=vaapi --set vaapi.enabled=true --set vaapi.renderGid=109
-render "$WORK/metrics.yaml" --set metrics.enabled=true --set metrics.service.enabled=true
+  render "${work_dir}/default.yaml"
+  render "${work_dir}/frigate.yaml" \
+    -f "${CHART_DIR}/ci/values-frigate.yaml"
+  render "${work_dir}/digest.yaml" --set "image.digest=${DIGEST}"
+  render "${work_dir}/existing-claim.yaml" \
+    --set persistence.existingClaim=my-pvc
+  render "${work_dir}/emptydir.yaml" --set persistence.enabled=false
+  render "${work_dir}/manual.yaml" \
+    -f "${work_dir}/inputs/values-manual.yaml"
+  render "${work_dir}/overrides.yaml" \
+    -f "${work_dir}/inputs/values-overrides.yaml"
+  render "${work_dir}/vaapi.yaml" \
+    --set config.server.hwaccel=vaapi \
+    --set vaapi.enabled=true \
+    --set vaapi.renderGid=109
+  render "${work_dir}/metrics.yaml" \
+    --set metrics.enabled=true \
+    --set metrics.service.enabled=true
 
-for file in "$WORK"/*.yaml; do
-  if grep -Eq '^kind: (Secret|Namespace)$' "$file"; then
-    echo "forbidden kind Secret or Namespace rendered in $file" >&2
+  for file in "${work_dir}"/*.yaml; do
+    expect_no_forbidden_kind "${file}"
+  done
+
+  expect_match '@sha256:' "${work_dir}/digest.yaml" 'digest image'
+  expect_no_match '^kind: PersistentVolumeClaim$' \
+    "${work_dir}/existing-claim.yaml" \
+    'existingClaim PersistentVolumeClaim'
+  expect_match 'claimName: "?my-pvc"?$' \
+    "${work_dir}/existing-claim.yaml" \
+    'existingClaim claim name'
+  expect_no_match '^kind: PersistentVolumeClaim$' \
+    "${work_dir}/emptydir.yaml" \
+    'persistence.enabled=false PersistentVolumeClaim'
+  expect_no_match 'persistentVolumeClaim' \
+    "${work_dir}/emptydir.yaml" \
+    'persistence.enabled=false volume claim reference'
+
+  if ! grep -Eq '^[[:space:]]+emptyDir: \{\}$' \
+    < <(grep -A1 '^        - name: state$' "${work_dir}/emptydir.yaml"); then
+    err "persistence.enabled=false render must use an emptyDir state volume"
     exit 1
   fi
-done
 
-grep -q '@sha256:' "$WORK/digest.yaml"
-if grep -q '^kind: PersistentVolumeClaim$' "$WORK/existing-claim.yaml"; then
-  echo "existingClaim render must not include a PersistentVolumeClaim" >&2
-  exit 1
-fi
-grep -Eq 'claimName: "?my-pvc"?$' "$WORK/existing-claim.yaml"
-if grep -q '^kind: PersistentVolumeClaim$' "$WORK/emptydir.yaml"; then
-  echo "persistence.enabled=false render must not include a PersistentVolumeClaim" >&2
-  exit 1
-fi
-if grep -q 'persistentVolumeClaim' "$WORK/emptydir.yaml"; then
-  echo "persistence.enabled=false render must not reference a persistentVolumeClaim" >&2
-  exit 1
-fi
-grep -A1 '^        - name: state$' "$WORK/emptydir.yaml" | grep -q 'emptyDir: {}'
-grep -q '/dev/dri' "$WORK/vaapi.yaml"
-grep -A2 'supplementalGroups:' "$WORK/vaapi.yaml" | grep -q '109'
-grep -q '^kind: Service$' "$WORK/metrics.yaml"
-grep -q 'name: frigate-clip-metrics' "$WORK/metrics.yaml"
-grep -q 'prometheus.io/scrape: "true"' "$WORK/metrics.yaml"
-grep -q 'prometheus.io/port: "8080"' "$WORK/metrics.yaml"
-grep -q 'prometheus.io/path: /metrics' "$WORK/metrics.yaml"
+  expect_match '/dev/dri' "${work_dir}/vaapi.yaml" 'VAAPI device mount'
+  if ! grep -Eq '^[[:space:]]*-[[:space:]]*109$' \
+    < <(grep -A2 'supplementalGroups:' "${work_dir}/vaapi.yaml"); then
+    err "VAAPI render must set supplementalGroups to 109"
+    exit 1
+  fi
 
-expect_fail "replicaCount=2" --set replicaCount=2
-expect_fail "config.frigate.apiToken" --set config.frigate.apiToken=leak
-expect_fail "config.frigate.enabled=false without cameras" --set config.frigate.enabled=false
-expect_fail "hsv3 with frigate enabled" --set config.frigate.enabled=true --set config.server.hsv3=true
-expect_fail "hwaccel=vaapi without vaapi.enabled" --set config.server.hwaccel=vaapi
-expect_fail "vaapi.enabled without hwaccel" --set vaapi.enabled=true
-expect_fail "vaapi.enabled without renderGid" --set config.server.hwaccel=vaapi --set vaapi.enabled=true
-expect_fail "healthPort collision" --set config.server.healthPort=51830
-expect_fail "hap port overflow" --set config.server.basePort=65530
-expect_fail "duplicate generated port" --set ports.hapSlots=101
-expect_fail "schema type error basePort" --set config.server.basePort=notaport
+  expect_match '^kind: Service$' "${work_dir}/metrics.yaml" \
+    'metrics Service'
+  expect_match 'name: frigate-clip-metrics' "${work_dir}/metrics.yaml" \
+    'metrics Service name'
+  expect_match 'prometheus.io/scrape: "true"' "${work_dir}/metrics.yaml" \
+    'metrics scrape annotation'
+  expect_match 'prometheus.io/port: "8080"' "${work_dir}/metrics.yaml" \
+    'metrics port annotation'
+  expect_match 'prometheus.io/path: /metrics' "${work_dir}/metrics.yaml" \
+    'metrics path annotation'
 
-python3 - "$WORK" <<'PY'
+  expect_fail "${negative_output}" 'replicaCount=2' \
+    --set replicaCount=2
+  expect_fail "${negative_output}" 'config.frigate.apiToken' \
+    --set config.frigate.apiToken=leak
+  expect_fail "${negative_output}" \
+    'config.frigate.enabled=false without cameras' \
+    --set config.frigate.enabled=false
+  expect_fail "${negative_output}" 'hsv3 with frigate enabled' \
+    --set config.frigate.enabled=true --set config.server.hsv3=true
+  expect_fail "${negative_output}" 'hwaccel=vaapi without vaapi.enabled' \
+    --set config.server.hwaccel=vaapi
+  expect_fail "${negative_output}" 'vaapi.enabled without hwaccel' \
+    --set vaapi.enabled=true
+  expect_fail "${negative_output}" 'vaapi.enabled without renderGid' \
+    --set config.server.hwaccel=vaapi --set vaapi.enabled=true
+  expect_fail "${negative_output}" 'healthPort collision' \
+    --set config.server.healthPort=51830
+  expect_fail "${negative_output}" 'hap port overflow' \
+    --set config.server.basePort=65530
+  expect_fail "${negative_output}" 'duplicate generated port' \
+    --set ports.hapSlots=101
+  expect_fail "${negative_output}" 'schema type error basePort' \
+    --set config.server.basePort=notaport
+
+  python3 - "${work_dir}" <<'PY'
 import pathlib
 import re
 import sys
@@ -165,11 +299,15 @@ for path in render_paths:
         if path == work / "default.yaml":
             overrides = cfg.get("frigate", {}).get("overrides")
             if overrides not in (None, {}):
-                raise SystemExit(f"{path.name}: frigate.overrides must be nil or empty")
+                raise SystemExit(
+                    f"{path.name}: frigate.overrides must be nil or empty"
+                )
         if path == work / "manual.yaml":
             cameras = cfg.get("camera")
             if not isinstance(cameras, list) or len(cameras) != 1:
-                raise SystemExit(f"{path.name}: expected one [[camera]] table")
+                raise SystemExit(
+                    f"{path.name}: expected one [[camera]] table"
+                )
             camera = cameras[0]
             expected = {
                 "name": "Porch",
@@ -179,44 +317,70 @@ for path in render_paths:
                 "snapshot": "rtsp://porch/snapshot",
             }
             if camera != expected:
-                raise SystemExit(f"{path.name}: unexpected camera entry {camera!r}")
+                raise SystemExit(
+                    f"{path.name}: unexpected camera entry {camera!r}"
+                )
         if path == work / "overrides.yaml":
             overrides = cfg.get("frigate", {}).get("overrides")
             if not isinstance(overrides, dict):
                 raise SystemExit(f"{path.name}: missing frigate.overrides")
             if list(overrides.keys()) != ["aaa", "zzz"]:
-                raise SystemExit(f"{path.name}: overrides keys not sorted: {list(overrides.keys())}")
+                raise SystemExit(
+                    f"{path.name}: overrides keys not sorted: "
+                    f"{list(overrides.keys())}"
+                )
             if overrides["aaa"] != {
                 "name": "AAA",
                 "labels": ["person"],
                 "zones": ["driveway"],
                 "min_score": 0.25,
             }:
-                raise SystemExit(f"{path.name}: unexpected aaa override {overrides['aaa']!r}")
+                raise SystemExit(
+                    f"{path.name}: unexpected aaa override {overrides['aaa']!r}"
+                )
             if overrides["zzz"] != {
                 "name": "ZZZ",
                 "enabled": False,
                 "recording": True,
                 "min_score": 0.75,
             }:
-                raise SystemExit(f"{path.name}: unexpected zzz override {overrides['zzz']!r}")
+                raise SystemExit(
+                    f"{path.name}: unexpected zzz override {overrides['zzz']!r}"
+                )
 
 chart_text = pathlib.Path("charts/frigate-clip/Chart.yaml").read_text()
 cargo_text = pathlib.Path("Cargo.toml").read_text()
 
-version_match = re.search(r"^version:\s*[\"']?([^\"'\s]+)[\"']?\s*$", chart_text, re.MULTILINE)
-app_version_match = re.search(r"^appVersion:\s*[\"']?([^\"'\s]+)[\"']?\s*$", chart_text, re.MULTILINE)
-cargo_match = re.search(r"^version\s*=\s*[\"']([^\"']+)[\"']", cargo_text, re.MULTILINE)
+version_match = re.search(
+    r"^version:\s*[\"']?([^\"'\s]+)[\"']?\s*$", chart_text, re.MULTILINE
+)
+app_version_match = re.search(
+    r"^appVersion:\s*[\"']?([^\"'\s]+)[\"']?\s*$",
+    chart_text,
+    re.MULTILINE,
+)
+cargo_match = re.search(
+    r"^version\s*=\s*[\"']([^\"']+)[\"']", cargo_text, re.MULTILINE
+)
 if not version_match or not app_version_match or not cargo_match:
     raise SystemExit("could not parse chart or crate version")
 expected_version = cargo_match.group(1)
 if version_match.group(1) != expected_version:
-    raise SystemExit(f"Chart.yaml version {version_match.group(1)} != Cargo.toml {expected_version}")
+    raise SystemExit(
+        f"Chart.yaml version {version_match.group(1)} != "
+        f"Cargo.toml {expected_version}"
+    )
 if app_version_match.group(1) != expected_version:
-    raise SystemExit(f"Chart.yaml appVersion {app_version_match.group(1)} != Cargo.toml {expected_version}")
+    raise SystemExit(
+        f"Chart.yaml appVersion {app_version_match.group(1)} != "
+        f"Cargo.toml {expected_version}"
+    )
 PY
 
-cmp LICENSE charts/frigate-clip/LICENSE
-cmp NOTICE charts/frigate-clip/NOTICE
+  cmp LICENSE charts/frigate-clip/LICENSE
+  cmp NOTICE charts/frigate-clip/NOTICE
 
-echo "chart validation: ok"
+  echo 'chart validation: ok'
+}
+
+main "$@"
