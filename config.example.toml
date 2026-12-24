@@ -37,7 +37,7 @@ motion_hold_secs = 10     # MotionDetected stays true N s after the last alarm (
 # e.g. FRIGATE_API_TOKEN, FRIGATE_API_USERNAME, FRIGATE_API_PASSWORD,
 #      FRIGATE_MQTT_USERNAME, FRIGATE_MQTT_PASSWORD.
 # Setting an inline key together with its *_file or env for the same secret is a validation error.
-# Secret values are never logged. For Kubernetes, prefer the Secret env vars (see deploy/k8s/).
+# Secret values are never logged. For Kubernetes, prefer the Secret env vars (see docs/kubernetes.md).
 #
 # [frigate]
 # url = "http://frigate.example.lan:5000"

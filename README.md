@@ -61,24 +61,50 @@ mqtt_url = "mqtt://mqtt.example.lan:1883"
 labels = ["person"]
 ```
 
-### 2. Deploy with kustomize
+### 2. Deploy with Helm
 
-Manifests live in `deploy/k8s/`. The runbook in
-[`deploy/k8s/overlays/frigate/NOTES.md`](deploy/k8s/overlays/frigate/NOTES.md) covers node
-pinning, Secret creation, pairing, firewall ports, state backup, and VAAPI.
+The Helm chart in [`charts/frigate-clip`](charts/frigate-clip) is the only Kubernetes deployment
+path. The runbook in [`docs/kubernetes.md`](docs/kubernetes.md) covers node pinning, Secret
+creation, pairing, firewall ports, state backup, VAAPI, and migration.
+
+Create the namespace and optional Secret from a gitignored env file with the five credential keys
+(`FRIGATE_API_TOKEN`, `FRIGATE_API_USERNAME`, `FRIGATE_API_PASSWORD`, `FRIGATE_MQTT_USERNAME`,
+`FRIGATE_MQTT_PASSWORD`):
 
 ```bash
 kubectl create namespace frigate
-# Edit deploy/k8s/overlays/frigate/kustomization.yaml and patch-config.yaml.
-# Create Secret frigate-clip-secrets first as described in NOTES.md step 3.
-kubectl apply -k deploy/k8s/overlays/frigate
-kubectl logs -n frigate -l app.kubernetes.io/name=frigate-clip -f
+kubectl create secret generic frigate-clip-secrets -n frigate \
+  --from-env-file=secret.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Create a local `values.yaml` to pin the LAN node with `nodeSelector` and set `config.frigate` and
+`config.server.setupCode`. The published OCI chart is available after release tags:
+
+```bash
+helm install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
+  --version 0.2.0 -n frigate -f values.yaml
+# Or from a local checkout:
+helm install frigate-clip ./charts/frigate-clip -n frigate -f values.yaml
+```
+
+Upgrade, roll back, and uninstall. The state PVC `frigate-clip-state` is retained on uninstall by
+default:
+
+```bash
+helm upgrade --install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
+  --version 0.2.0 -n frigate -f values.yaml
+helm history frigate-clip -n frigate
+helm rollback frigate-clip <revision> -n frigate
+helm uninstall frigate-clip -n frigate
 ```
 
 The pod runs as non-root (UID/GID 10001), with a read-only root filesystem and `hostNetwork: true`.
-It uses one replica with `Recreate`, a 1Gi `ReadWriteOnce` PVC `frigate-clip-state`, and a read-only
-ConfigMap `frigate-clip-config`. The Secret is injected as optional `secretKeyRef` environment
-variables. `kubectl apply -k` never creates or changes the Secret.
+It uses one replica with `Recreate`, a 1Gi `ReadWriteOnce` PVC `frigate-clip-state` (kept on
+uninstall by default), and a read-only ConfigMap `frigate-clip-config`. The chart never renders or
+changes the Secret; credentials are injected as optional `secretKeyRef` environment variables. Config
+changes are restart-only. See [`docs/kubernetes.md`](docs/kubernetes.md) for the full runbook,
+including migration that preserves the existing `frigate-clip-state` PVC.
 
 ### 3. Or run with Docker Compose
 
@@ -234,9 +260,8 @@ and `snapshot`. Frigate-managed cameras ignore a manual `motion` URL. Logs mask 
 4. Pairings persist in `state_dir`. To pair a camera again, stop the service, delete its state
    file, restart, and remove the old accessory from the Home app.
 
-On Kubernetes, see
-[`deploy/k8s/overlays/frigate/NOTES.md`](deploy/k8s/overlays/frigate/NOTES.md). On Docker, keep
-`network_mode: host` on the same layer-2 network as the hub.
+On Kubernetes, install the Helm chart and see [`docs/kubernetes.md`](docs/kubernetes.md). On
+Docker, keep `network_mode: host` on the same layer-2 network as the hub.
 
 ## Live view and HKSV recording
 
@@ -300,10 +325,10 @@ cargo test --locked --release
 cargo test --locked --test e2e_binary
 bash scripts/adapter-boundary.sh
 bash scripts/coverage-gate.sh
-kubectl kustomize deploy/k8s/overlays/frigate >/dev/null
+bash scripts/validate-chart.sh
 ```
 
-CI runs formatting, clippy, unit tests, the binary e2e test, the coverage gate, kustomize validation,
+CI runs formatting, clippy, unit tests, the binary e2e test, the coverage gate, chart validation,
 a release build, and Docker builds. Real-ffmpeg `#[ignore]` tests and the 2 CPU benchmark are release
 prerequisites; see [`docs/release.md`](docs/release.md).
 

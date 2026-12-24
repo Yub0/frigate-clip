@@ -20,7 +20,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -34,50 +33,6 @@ jobs:
         run: cargo test --locked --test e2e_binary
       - name: Adapter boundary
         run: bash scripts/adapter-boundary.sh
-      - name: Validate kustomize manifests
-        run: |
-          set -euo pipefail
-          kubectl kustomize deploy/k8s/base > /tmp/base.yaml
-          kubectl kustomize deploy/k8s/overlays/frigate > /tmp/render.yaml
-          if grep -q "kind: Namespace" /tmp/render.yaml; then
-            echo "::error::kustomize render must not declare a Namespace"
-            exit 1
-          fi
-          if grep -q "kind: Secret" /tmp/render.yaml /tmp/base.yaml; then
-            echo "::error::kustomize render must not include a Secret; create it manually"
-            exit 1
-          fi
-          python3 - <<'PY'
-          import pathlib
-          import re
-          import tomllib
-
-          for path in ("/tmp/base.yaml", "/tmp/render.yaml"):
-              lines = pathlib.Path(path).read_text().splitlines()
-              blocks = []
-              for i, line in enumerate(lines):
-                  m = re.match(r"^(\s*)config\.toml:\s*\|\s*$", line)
-                  if not m:
-                      continue
-                  indent = len(m.group(1)) + 2
-                  body = []
-                  for nxt in lines[i + 1 :]:
-                      stripped = nxt.strip()
-                      if stripped and len(nxt) - len(nxt.lstrip(" ")) < indent:
-                          break
-                      body.append(nxt[indent:] if len(nxt) >= indent else "")
-                  blocks.append("\n".join(body))
-              if not blocks:
-                  raise SystemExit(f"{path}: no ConfigMap config.toml block found")
-              for block in blocks:
-                  cfg = tomllib.loads(block)
-                  if cfg.get("server", {}).get("state_dir") != "/var/lib/frigate-clip":
-                      raise SystemExit(f"{path}: unexpected server.state_dir")
-                  if "frigate" not in cfg:
-                      raise SystemExit(f"{path}: missing [frigate] section")
-          tomllib.loads(pathlib.Path("config.example.toml").read_text())
-          print("ConfigMap TOML and config.example.toml parse ok")
-          PY
 
   release-build:
     name: Release build
