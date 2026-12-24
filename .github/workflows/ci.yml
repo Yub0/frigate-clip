@@ -111,6 +111,18 @@ jobs:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: bash scripts/coverage-gate.sh
 
+  chart:
+    name: Chart validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: "4.3.3"
+      - name: Validate chart
+        run: bash scripts/validate-chart.sh
+
   docker:
     name: Docker build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
