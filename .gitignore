@@ -1,5 +1,7 @@
 target/
 config.toml
+/secret.env
+/values.yaml
 *.bak
 state/
 .DS_Store

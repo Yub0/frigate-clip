@@ -41,8 +41,9 @@ Never commit secret values. The chart injects these five optional `secretKeyRef`
 - `FRIGATE_API_TOKEN`, `FRIGATE_API_USERNAME`, `FRIGATE_API_PASSWORD`
 - `FRIGATE_MQTT_USERNAME`, `FRIGATE_MQTT_PASSWORD`
 
-Omitted keys are simply unset. Create a local, untracked env file (for example `secret.env`; make
-sure it is ignored by Git and never commit it) with one `KEY=VALUE` line per credential, then:
+Omitted keys are simply unset. Create a local, untracked env file at the repository root, for
+example `secret.env` (ignored by the root `.gitignore`; never commit it), with one `KEY=VALUE` line
+per credential, then:
 
 ```bash
 kubectl create secret generic frigate-clip-secrets -n frigate \
@@ -78,7 +79,8 @@ config:
     labels: ["person"]
 ```
 
-Keep `values.yaml` out of git if it contains camera URLs with credentials or other private details.
+The root `.gitignore` ignores `/values.yaml` at the repository root; keep it out of git if you
+store it elsewhere or it contains camera URLs with credentials or other private details.
 The chart schema rejects unknown keys, including secret-like keys such as `apiToken`.
 
 ### Values overview
