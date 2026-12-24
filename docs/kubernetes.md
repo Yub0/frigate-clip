@@ -57,7 +57,18 @@ ConfigMap.
 
 ## 3. Configure values
 
-Copy the defaults and edit a local `values.yaml`:
+Render the defaults to a local `values.yaml` and edit it.
+
+From the published OCI chart:
+
+
+```bash
+helm show values oci://ghcr.io/yub0/charts/frigate-clip --version 0.2.0 > values.yaml
+```
+
+
+From the local chart:
+
 
 ```bash
 helm show values ./charts/frigate-clip > values.yaml
