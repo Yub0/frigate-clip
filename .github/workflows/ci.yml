@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: azure/setup-kubectl@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked --bins
+      - name: E2E binary test
+        run: cargo test --locked --test e2e_binary
+      - name: Adapter boundary
+        run: bash scripts/adapter-boundary.sh
+      - name: Validate kustomize manifests
+        run: |
+          set -euo pipefail
+          kubectl kustomize deploy/k8s/base > /tmp/base.yaml
+          kubectl kustomize deploy/k8s/overlays/frigate > /tmp/render.yaml
+          if grep -q "kind: Namespace" /tmp/render.yaml; then
+            echo "::error::kustomize render must not declare a Namespace"
+            exit 1
+          fi
+          if grep -q "kind: Secret" /tmp/render.yaml /tmp/base.yaml; then
+            echo "::error::kustomize render must not include a Secret; create it manually"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import tomllib
+
+          for path in ("/tmp/base.yaml", "/tmp/render.yaml"):
+              lines = pathlib.Path(path).read_text().splitlines()
+              blocks = []
+              for i, line in enumerate(lines):
+                  m = re.match(r"^(\s*)config\.toml:\s*\|\s*$", line)
+                  if not m:
+                      continue
+                  indent = len(m.group(1)) + 2
+                  body = []
+                  for nxt in lines[i + 1 :]:
+                      stripped = nxt.strip()
+                      if stripped and len(nxt) - len(nxt.lstrip(" ")) < indent:
+                          break
+                      body.append(nxt[indent:] if len(nxt) >= indent else "")
+                  blocks.append("\n".join(body))
+              if not blocks:
+                  raise SystemExit(f"{path}: no ConfigMap config.toml block found")
+              for block in blocks:
+                  cfg = tomllib.loads(block)
+                  if cfg.get("server", {}).get("state_dir") != "/var/lib/frigate-clip":
+                      raise SystemExit(f"{path}: unexpected server.state_dir")
+                  if "frigate" not in cfg:
+                      raise SystemExit(f"{path}: missing [frigate] section")
+          tomllib.loads(pathlib.Path("config.example.toml").read_text())
+          print("ConfigMap TOML and config.example.toml parse ok")
+          PY
+
+  release-build:
+    name: Release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --release --locked
+
+  coverage:
+    name: Coverage gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked
+      - name: Coverage gate
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: bash scripts/coverage-gate.sh
+
+  docker:
+    name: Docker build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build image (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,scope=${{ matrix.platform }},mode=max

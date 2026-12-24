@@ -1,0 +1,33 @@
+# Install: copy the binary to /usr/local/bin/frigate-clip, the TOML to /etc/frigate-clip/config.toml
+# (root:frigate-clip 0640, it holds credentials) and create the system user:
+#   useradd --system --no-create-home --shell /usr/sbin/nologin frigate-clip
+# For hwaccel = "vaapi", add the render/video groups on the host and uncomment
+# SupplementaryGroups below (or usermod -aG render,video frigate-clip).
+[Unit]
+Description=frigate-clip: Frigate to HomeKit and HKSV companion
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=frigate-clip
+Group=frigate-clip
+# Not set by default: fails on systems without a render group. Uncomment for hwaccel = "vaapi".
+# SupplementaryGroups=render video
+ExecStart=/usr/local/bin/frigate-clip --config /etc/frigate-clip/config.toml
+Restart=on-failure
+RestartSec=5
+# state_dir = "/var/lib/frigate-clip" in the TOML; systemd creates the directory with 0700, owned by frigate-clip.
+DynamicUser=no
+StateDirectory=frigate-clip
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

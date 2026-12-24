@@ -1,0 +1,85 @@
+# Copy to /etc/frigate-clip/config.toml (or ./config.toml for Compose) and fill in.
+# The file is git-ignored. Never commit real credentials.
+# U = camera user, P = camera password (manual [[camera]] entries).
+
+[server]
+# HomeKit pairing code, format DDD-DD-DDD.
+setup_code = "031-45-154"
+# Generated state (keys, pairings). Permissions 0700.
+state_dir = "/var/lib/frigate-clip"
+# "::" = dual-stack (IPv4 + IPv6). On Linux this depends on net.ipv6.bindv6only=0; "0.0.0.0" = IPv4 only.
+bind = "::"
+base_port = 51830
+# Optional HTTP health endpoints (/healthz, /readyz, /statusz, /metrics). Omit to disable.
+# health_port = 8080
+hwaccel = "none"          # "none" | "vaapi"
+prebuffer_secs = 8
+motion_hold_secs = 10     # MotionDetected stays true N s after the last alarm (HKSV needs long events)
+# max_resolution = "360p"  # advertise only 640x360 (sub stream, no 2K transcoding)
+# Optional runtime tuning:
+# max_live_sessions = 2    # concurrent HomeKit live view sessions per camera (default 2)
+# info_wait_secs = 15      # max wait for RTSP stream info at startup (default 15)
+# By default each camera is ONE accessory with the classic HomeKit camera services (H.264 + Opus, HAP 110),
+# which works on Wi-Fi and cellular. frigate-clip targets that legacy HKSV path; keep HSV3 off.
+# hsv3 = false
+# CPU note: with hwaccel = "none", 1280x720 H.264 is upscaled from the 640x360 sub stream
+# (the 2K main stream is not decoded, which is heavy on older CPUs); with hwaccel = "vaapi" it comes from main.
+
+# Optional Frigate integration. With [frigate] present, cameras are discovered at startup from
+# Frigate `GET /api/config` and motion comes from Frigate MQTT events. Manual [[camera]] entries
+# below remain supported and can be combined with [frigate].
+#
+# Uncomment the lines starting with a single "# " below to enable the section; lines starting
+# with "##" are prose notes and stay comments.
+#
+# Secret precedence for api_token / api_username / api_password / mqtt_username / mqtt_password:
+#   <key>_file path > FRIGATE_<KEY> env var > inline <key>
+# e.g. FRIGATE_API_TOKEN, FRIGATE_API_USERNAME, FRIGATE_API_PASSWORD,
+#      FRIGATE_MQTT_USERNAME, FRIGATE_MQTT_PASSWORD.
+# Setting an inline key together with its *_file or env for the same secret is a validation error.
+# Secret values are never logged. For Kubernetes, prefer the Secret env vars (see deploy/k8s/).
+#
+# [frigate]
+# url = "http://frigate.example.lan:5000"
+# mqtt_url = "mqtt://mqtt.example.lan:1883"
+# mqtt_prefix = "frigate"
+##
+## Credentials: uncomment one source per secret (never both).
+# api_token_file = "/etc/frigate-clip/api-token"
+# api_username_file = "/etc/frigate-clip/api-user"
+# api_password_file = "/etc/frigate-clip/api-pass"
+# mqtt_username_file = "/etc/frigate-clip/mqtt-user"
+# mqtt_password_file = "/etc/frigate-clip/mqtt-pass"
+##
+## Motion filters (empty = any):
+# cameras = ["front", "driveway"]
+# labels = ["person"]
+# zones = ["porch", "driveway"]
+# min_score = 0.5
+##
+## Stream URL templates ({host} = host from url, {camera} = Frigate camera key):
+# stream_main_template = "rtsp://{host}:8554/{camera}_main"
+# stream_sub_template = "rtsp://{host}:8554/{camera}_sub"
+##
+## Clip cap in seconds (5..=180):
+# max_clip_secs = 60
+##
+## Per-camera overrides keyed by Frigate camera key:
+# [frigate.overrides.front]
+# name = "Front Door"
+# main = "rtsp://user:pass@camera.lan:554/main"
+# sub = "rtsp://user:pass@camera.lan:554/sub"
+# snapshot = "http://camera.lan/snapshot.jpg"
+# enabled = true
+# recording = true
+# labels = ["person"]
+# zones = ["porch"]
+# min_score = 0.6
+
+# Manual camera entry (supported with or without [frigate]).
+[[camera]]
+name = "Exterior"
+main = "rtsp://192.168.1.10:554/user=U&password=P&channel=1&stream=0.sdp?real_stream"
+sub = "rtsp://192.168.1.10:554/user=U&password=P&channel=1&stream=1.sdp?real_stream"
+motion = "dvrip://U:P@192.168.1.10:34567"
+# snapshot = "http://192.168.1.10/snapshot.jpg"

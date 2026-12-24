@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frigate-clip-config
+data:
+  config.toml: |
+    [server]
+    setup_code = "031-45-154"
+    state_dir = "/var/lib/frigate-clip"
+    bind = "::"
+    base_port = 51830
+    health_port = 8080
+    hwaccel = "none"
+    prebuffer_secs = 8
+    motion_hold_secs = 10
+
+    [frigate]
+    url = "http://frigate.frigate.svc:5000"
+    mqtt_url = "mqtt://mosquitto.frigate.svc:1883"
+    mqtt_prefix = "frigate"
+    # Credentials come from Secret frigate-clip-secrets via env:
+    # FRIGATE_API_TOKEN, FRIGATE_API_USERNAME, FRIGATE_API_PASSWORD,
+    # FRIGATE_MQTT_USERNAME, FRIGATE_MQTT_PASSWORD
+    # cameras = ["front", "driveway"]
+    # labels = ["person"]
+    # zones = ["porch"]
+    # min_score = 0.5

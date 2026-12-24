@@ -1,0 +1,12 @@
+frigate-clip
+Copyright (C) 2026 frigate-clip contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3 of the License only. See LICENSE for the full text.
+
+This project is a fork of hksv-rtsp-bridge v0.1.2 by Im-Fran:
+https://github.com/Im-Fran/hksv-rtsp-bridge
+
+The upstream HomeKit (HAP/HDS/SRTP) implementation is derived from that project
+and remains under GPL-3.0-only.

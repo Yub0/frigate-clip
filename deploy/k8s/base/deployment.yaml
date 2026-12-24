@@ -1,0 +1,245 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frigate-clip
+  labels:
+    app.kubernetes.io/name: frigate-clip
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frigate-clip
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: frigate-clip
+    spec:
+      # mDNS (_hap._tcp) and HAP/SRTP need the node's LAN interface.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frigate-clip
+          image: frigate-clip:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config
+            - /etc/frigate-clip/config.toml
+          env:
+            - name: RUST_LOG
+              value: info
+            - name: FRIGATE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: frigate-clip-secrets
+                  key: FRIGATE_API_TOKEN
+                  optional: true
+            - name: FRIGATE_API_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: frigate-clip-secrets
+                  key: FRIGATE_API_USERNAME
+                  optional: true
+            - name: FRIGATE_API_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: frigate-clip-secrets
+                  key: FRIGATE_API_PASSWORD
+                  optional: true
+            - name: FRIGATE_MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: frigate-clip-secrets
+                  key: FRIGATE_MQTT_USERNAME
+                  optional: true
+            - name: FRIGATE_MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: frigate-clip-secrets
+                  key: FRIGATE_MQTT_PASSWORD
+                  optional: true
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+            - name: hap-0
+              containerPort: 51830
+              protocol: TCP
+            - name: hap-1
+              containerPort: 51831
+              protocol: TCP
+            - name: hap-2
+              containerPort: 51832
+              protocol: TCP
+            - name: hap-3
+              containerPort: 51833
+              protocol: TCP
+            - name: hap-4
+              containerPort: 51834
+              protocol: TCP
+            - name: hap-5
+              containerPort: 51835
+              protocol: TCP
+            - name: hap-6
+              containerPort: 51836
+              protocol: TCP
+            - name: hap-7
+              containerPort: 51837
+              protocol: TCP
+            - name: hap-8
+              containerPort: 51838
+              protocol: TCP
+            - name: hap-9
+              containerPort: 51839
+              protocol: TCP
+            - name: hap-10
+              containerPort: 51840
+              protocol: TCP
+            - name: hap-11
+              containerPort: 51841
+              protocol: TCP
+            - name: hap-12
+              containerPort: 51842
+              protocol: TCP
+            - name: hap-13
+              containerPort: 51843
+              protocol: TCP
+            - name: hap-14
+              containerPort: 51844
+              protocol: TCP
+            - name: hap-15
+              containerPort: 51845
+              protocol: TCP
+            - name: hap-16
+              containerPort: 51846
+              protocol: TCP
+            - name: hap-17
+              containerPort: 51847
+              protocol: TCP
+            - name: hap-18
+              containerPort: 51848
+              protocol: TCP
+            - name: hap-19
+              containerPort: 51849
+              protocol: TCP
+            - name: legacy-0
+              containerPort: 51930
+              protocol: TCP
+            - name: legacy-1
+              containerPort: 51931
+              protocol: TCP
+            - name: legacy-2
+              containerPort: 51932
+              protocol: TCP
+            - name: legacy-3
+              containerPort: 51933
+              protocol: TCP
+            - name: legacy-4
+              containerPort: 51934
+              protocol: TCP
+            - name: legacy-5
+              containerPort: 51935
+              protocol: TCP
+            - name: legacy-6
+              containerPort: 51936
+              protocol: TCP
+            - name: legacy-7
+              containerPort: 51937
+              protocol: TCP
+            - name: legacy-8
+              containerPort: 51938
+              protocol: TCP
+            - name: legacy-9
+              containerPort: 51939
+              protocol: TCP
+            - name: legacy-10
+              containerPort: 51940
+              protocol: TCP
+            - name: legacy-11
+              containerPort: 51941
+              protocol: TCP
+            - name: legacy-12
+              containerPort: 51942
+              protocol: TCP
+            - name: legacy-13
+              containerPort: 51943
+              protocol: TCP
+            - name: legacy-14
+              containerPort: 51944
+              protocol: TCP
+            - name: legacy-15
+              containerPort: 51945
+              protocol: TCP
+            - name: legacy-16
+              containerPort: 51946
+              protocol: TCP
+            - name: legacy-17
+              containerPort: 51947
+              protocol: TCP
+            - name: legacy-18
+              containerPort: 51948
+              protocol: TCP
+            - name: legacy-19
+              containerPort: 51949
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/frigate-clip
+            - name: config
+              mountPath: /etc/frigate-clip/config.toml
+              subPath: config.toml
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: frigate-clip-state
+        - name: config
+          configMap:
+            name: frigate-clip-config
+        - name: tmp
+          emptyDir: {}
