@@ -70,15 +70,28 @@ impl Ffmpeg {
     }
 
     pub fn spawn_bin(bin: &str, args: Vec<String>) -> Result<Ffmpeg> {
-        let mut child = Command::new(bin)
-            .args(["-hide_banner", "-loglevel", "warning"])
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .with_context(|| format!("could not launch {bin}"))?;
+        let mut attempts = 0;
+        let mut child = loop {
+            let spawned = Command::new(bin)
+                .args(["-hide_banner", "-loglevel", "warning"])
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn();
+            match spawned {
+                Ok(child) => break child,
+                // ETXTBSY: a concurrently forked child still holds the temp script's write fd.
+                Err(e) if e.raw_os_error() == Some(26) && attempts < 20 => {
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => {
+                    return Err(anyhow::Error::new(e).context(format!("could not launch {bin}")));
+                }
+            }
+        };
         let stdin = child.stdin.take();
         let stderr = child.stderr.take().context("no stderr")?;
         tokio::spawn(async move {
