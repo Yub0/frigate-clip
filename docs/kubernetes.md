@@ -63,7 +63,7 @@ From the published OCI chart:
 
 
 ```bash
-helm show values oci://ghcr.io/yub0/charts/frigate-clip --version 0.1.0 > values.yaml
+helm show values oci://ghcr.io/yub0/charts/frigate-clip --version 0.1.1 > values.yaml
 ```
 
 
@@ -138,7 +138,7 @@ The OCI chart is available after a release tag is published:
 
 ```bash
 helm install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
-  --version 0.1.0 -n frigate -f values.yaml
+  --version 0.1.1 -n frigate -f values.yaml
 ```
 
 ### From the local chart
@@ -151,7 +151,7 @@ helm install frigate-clip ./charts/frigate-clip -n frigate -f values.yaml
 
 ```bash
 helm upgrade --install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
-  --version 0.1.0 -n frigate -f values.yaml
+  --version 0.1.1 -n frigate -f values.yaml
 ```
 
 For a local checkout, replace the OCI reference with `./charts/frigate-clip`.
@@ -362,7 +362,7 @@ Then install the chart against the existing claim:
 
 ```bash
 helm install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
-  --version 0.1.0 -n frigate -f values.yaml \
+  --version 0.1.1 -n frigate -f values.yaml \
   --set persistence.existingClaim=frigate-clip-state
 ```
 
