@@ -83,7 +83,7 @@ Create a local `values.yaml` to pin the LAN node with `nodeSelector` and set `co
 
 ```bash
 helm install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
-  --version 0.2.0 -n frigate -f values.yaml
+  --version 0.1.0 -n frigate -f values.yaml
 # Or from a local checkout:
 helm install frigate-clip ./charts/frigate-clip -n frigate -f values.yaml
 ```
@@ -93,7 +93,7 @@ default:
 
 ```bash
 helm upgrade --install frigate-clip oci://ghcr.io/yub0/charts/frigate-clip \
-  --version 0.2.0 -n frigate -f values.yaml
+  --version 0.1.0 -n frigate -f values.yaml
 helm history frigate-clip -n frigate
 helm rollback frigate-clip <revision> -n frigate
 helm uninstall frigate-clip -n frigate

@@ -76,10 +76,10 @@ stays at realtime `0.998x` with sub-4 ms input backpressure.
 The `Dockerfile` builds both stages directly on an x86_64 host with Docker or Podman:
 
 ```bash
-podman build --platform linux/amd64 -t frigate-clip:0.2.0 .
-podman image inspect frigate-clip:0.2.0 --format 'arch={{.Architecture}} os={{.Os}}'
+podman build --platform linux/amd64 -t frigate-clip:0.1.0 .
+podman image inspect frigate-clip:0.1.0 --format 'arch={{.Architecture}} os={{.Os}}'
 # arch=amd64 os=linux
-podman run --rm --platform linux/amd64 frigate-clip:0.2.0 --help
+podman run --rm --platform linux/amd64 frigate-clip:0.1.0 --help
 # usage: frigate-clip [--config <path>]  (default /etc/frigate-clip/config.toml)
 ```
 
@@ -107,7 +107,7 @@ builder for published images.
 
 ```bash
 helm install frigate-clip oci://ghcr.io/<lowercase-owner>/charts/frigate-clip \
-  --version 0.2.0 -n frigate --create-namespace -f values.yaml
+  --version 0.1.0 -n frigate --create-namespace -f values.yaml
 helm upgrade frigate-clip oci://ghcr.io/<lowercase-owner>/charts/frigate-clip \
   --version 0.2.1 -n frigate -f values.yaml
 ```

@@ -1,6 +1,6 @@
 [package]
 name = "frigate-clip"
-version = "0.2.0"
+version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Exposes Frigate NVR cameras to Apple HomeKit: live view, snapshots, motion and HomeKit Secure Video"
