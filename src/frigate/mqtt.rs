@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use rumqttc::{
     AsyncClient, ConnectReturnCode, ConnectionError, Event, EventLoop, MqttOptions, Packet, QoS,
-    Transport,
+    TlsConfiguration, Transport,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
@@ -150,7 +150,7 @@ fn build_options(frigate: &FrigateConfig, broker_url: &str) -> Result<(MqttOptio
     match parsed.scheme() {
         "mqtt" => {}
         "mqtts" => {
-            options.set_transport(Transport::tls_with_default_config());
+            options.set_transport(Transport::tls_with_config(TlsConfiguration::Native));
         }
         other => bail!(
             "unsupported MQTT URL scheme {other:?} for {:?}",
